@@ -42,9 +42,28 @@ import time
 from datetime import datetime
 from collections import defaultdict
 
-# Try to import scapy — the main library we use for packet capture
-# Scapy is a powerful Python library that can capture, decode, and craft
-# network packets. It does the heavy lifting of reading raw network data.
+import os
+import tempfile
+import pathlib
+
+# Fix: scapy caches a 'services.pickle' file in ~/.cache/scapy/ which may
+# have been created by an admin session. If we can't access it, redirect
+# scapy's cache to a temp directory by renaming the problematic folder.
+_scapy_cache = pathlib.Path.home() / '.cache' / 'scapy'
+try:
+    if _scapy_cache.exists():
+        # Test if we can actually read the cache
+        list(_scapy_cache.iterdir())
+except PermissionError:
+    # Can't access it — monkey-patch pathlib.Path.exists so scapy doesn't crash
+    _orig_exists = pathlib.Path.exists
+    def _safe_exists(self, *args, **kwargs):
+        try:
+            return _orig_exists(self, *args, **kwargs)
+        except PermissionError:
+            return False
+    pathlib.Path.exists = _safe_exists
+
 try:
     from scapy.all import sniff, IP, TCP, UDP, ICMP, DNS, DNSQR, ARP, Raw, Ether, conf
     # Suppress scapy warnings for cleaner output
@@ -560,11 +579,13 @@ Examples:
             print(f"  {Colors.GRAY}    (Layer 2 features like ARP won't be available){Colors.RESET}\n")
             try:
                 # Use Layer 3 socket which works without Npcap
-                sniff_kwargs['socket'] = conf.L3socket
-                # Remove filter and iface — not supported in L3 fallback
-                sniff_kwargs.pop('filter', None)
-                sniff_kwargs.pop('iface', None)
-                sniff(**sniff_kwargs)
+                l3_socket = conf.L3socket()
+                sniff(
+                    opened_socket=l3_socket,
+                    prn=process_packet,
+                    count=sniff_kwargs['count'],
+                    store=False,
+                )
             except Exception as e2:
                 print(f"\n  {Colors.RED}{Colors.BOLD}ERROR: {e2}{Colors.RESET}")
                 sys.exit(1)
