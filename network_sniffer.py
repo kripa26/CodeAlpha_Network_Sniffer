@@ -539,14 +539,38 @@ Examples:
     #   filter   = BPF filter to capture only specific traffic
     #   iface    = which network interface to listen on
     
+    # Build sniff keyword arguments
+    sniff_kwargs = {
+        'prn': process_packet,
+        'count': args.count if args.count > 0 else 0,
+        'store': False,
+    }
+    if args.filter:
+        sniff_kwargs['filter'] = args.filter
+    if args.interface:
+        sniff_kwargs['iface'] = args.interface
+
     try:
-        sniff(
-            prn=process_packet,
-            count=args.count if args.count > 0 else 0,
-            store=False,
-            filter=args.filter if args.filter else None,
-            iface=args.interface if args.interface else None
-        )
+        sniff(**sniff_kwargs)
+    except (RuntimeError, OSError) as e:
+        err_msg = str(e).lower()
+        if "winpcap" in err_msg or "npcap" in err_msg or "libpcap" in err_msg or "layer 2" in err_msg:
+            # Npcap/WinPcap not installed — fall back to Layer 3 capture
+            print(f"  {Colors.YELLOW}[!] Npcap not found. Falling back to Layer 3 capture...{Colors.RESET}")
+            print(f"  {Colors.GRAY}    (Layer 2 features like ARP won't be available){Colors.RESET}\n")
+            try:
+                # Use Layer 3 socket which works without Npcap
+                sniff_kwargs['socket'] = conf.L3socket
+                # Remove filter and iface — not supported in L3 fallback
+                sniff_kwargs.pop('filter', None)
+                sniff_kwargs.pop('iface', None)
+                sniff(**sniff_kwargs)
+            except Exception as e2:
+                print(f"\n  {Colors.RED}{Colors.BOLD}ERROR: {e2}{Colors.RESET}")
+                sys.exit(1)
+        else:
+            print(f"\n  {Colors.RED}{Colors.BOLD}ERROR: {e}{Colors.RESET}")
+            sys.exit(1)
     except PermissionError:
         print(f"\n  {Colors.RED}{Colors.BOLD}ERROR: Permission Denied!{Colors.RESET}")
         print(f"  {Colors.RED}You need Administrator/Root privileges to capture packets.{Colors.RESET}")
@@ -555,17 +579,6 @@ Examples:
         print(f"  On Linux:   sudo python3 network_sniffer.py")
         print(f"  On Mac:     sudo python3 network_sniffer.py")
         print(f"  {Colors.RESET}")
-        sys.exit(1)
-    except OSError as e:
-        if "Npcap" in str(e) or "winpcap" in str(e).lower() or "libpcap" in str(e).lower():
-            print(f"\n  {Colors.RED}{Colors.BOLD}ERROR: Npcap/libpcap not found!{Colors.RESET}")
-            print(f"  {Colors.YELLOW}")
-            print(f"  On Windows: Download and install Npcap from https://npcap.com/")
-            print(f"  On Linux:   sudo apt install libpcap-dev")
-            print(f"  On Mac:     brew install libpcap")
-            print(f"  {Colors.RESET}")
-        else:
-            print(f"\n  {Colors.RED}{Colors.BOLD}ERROR: {e}{Colors.RESET}")
         sys.exit(1)
     except KeyboardInterrupt:
         # User pressed Ctrl+C — show the summary
